@@ -1,3 +1,4 @@
+
 # Sensor Context Encoder Challenge
 
 Can a small sensor encoder produce a single continuous embedding that a
@@ -219,3 +220,5 @@ frozen-LLM interface is worth continued investment.
 ## License
 
 MIT
+# sensor-context-encoder
+3cc48f5a457194821c17d050ce2db23d0c3a3188
