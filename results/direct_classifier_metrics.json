@@ -1,0 +1,13 @@
+{
+  "trainable_params": 138854,
+  "best_val_acc": 0.9787371158599854,
+  "test_acc": 0.91923987865448,
+  "test_per_class_acc": {
+    "walking": 0.961693525314331,
+    "walking_upstairs": 0.9490445852279663,
+    "walking_downstairs": 1.0,
+    "sitting": 0.7759674191474915,
+    "standing": 0.8402255773544312,
+    "laying": 1.0
+  }
+}
