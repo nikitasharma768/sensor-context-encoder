@@ -1,0 +1,10 @@
+data/UCI_HAR_Dataset/
+data/*.zip
+data/_extract_tmp/
+results/*.pt
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.egg-info/
+.DS_Store
