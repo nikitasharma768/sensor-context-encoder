@@ -57,17 +57,78 @@ LABEL_NAMES = [
 
 @dataclass
 class HARSplit:
-    X: np.ndarray  # (N, 128, 9) float32
-    y: np.ndarray  # (N,) int64, 0-indexed
-    subjects: np.ndarray  # (N,) int64
+    """
+    A single data split (e.g. train, val, or test) held in memory.
+
+    Attributes
+    ----------
+    X : np.ndarray
+        Sensor windows, shape (N, 128, 9), float32. Channel order matches
+        SIGNALS above.
+    y : np.ndarray
+        Activity labels, shape (N,), int64, 0-indexed (0-5, matching
+        LABEL_NAMES) -- note the raw UCI files are 1-indexed; that offset
+        is corrected when the split is loaded.
+    subjects : np.ndarray
+        Subject id per window, shape (N,), int64. Used to perform
+        subject-wise (not row-wise) splitting so no person's windows are
+        split across train and validation.
+    """
+
+    X: np.ndarray
+    y: np.ndarray
+    subjects: np.ndarray
 
 
 def _load_signal_file(path: pathlib.Path) -> np.ndarray:
-    # np.loadtxt handles the fixed-width whitespace-separated format.
+    """
+    Load one UCI HAR inertial-signal text file.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        Path to a single-channel file such as
+        `train/Inertial Signals/total_acc_x_train.txt`, where each row is
+        one window's 128 whitespace-separated float readings.
+
+    Returns
+    -------
+    np.ndarray
+        Array of shape (N, 128), float32, where N is the number of
+        windows in this file.
+    """
     return np.loadtxt(path, dtype=np.float32)
 
 
 def _load_split(root: pathlib.Path, split: str) -> HARSplit:
+    """
+    Load one full split ("train" or "test"): all 9 inertial-signal
+    channels stacked together, plus labels and subject ids.
+
+    Parameters
+    ----------
+    root : pathlib.Path
+        Path to the extracted UCI HAR dataset root (the directory that
+        directly contains `train/` and `test/`).
+    split : str
+        Either "train" or "test" -- selects which subdirectory and file
+        suffix to read.
+
+    Returns
+    -------
+    HARSplit
+        X of shape (N, 128, 9), y of shape (N,) (0-indexed), subjects of
+        shape (N,).
+
+    Raises
+    ------
+    FileNotFoundError
+        If any of the 9 expected inertial-signal files is missing (with a
+        message pointing at scripts/download_data.py).
+    AssertionError
+        If the row counts of X/y/subjects disagree, or if a window's
+        shape isn't exactly (128, 9).
+    """
     split_dir = root / split
     sig_dir = split_dir / "Inertial Signals"
 
@@ -95,6 +156,23 @@ def _load_split(root: pathlib.Path, split: str) -> HARSplit:
 
 
 def load_train_test(root: str | pathlib.Path) -> tuple[HARSplit, HARSplit]:
+    """
+    Load the official UCI HAR train and test splits, as shipped.
+
+    Parameters
+    ----------
+    root : str | pathlib.Path
+        Path to the extracted UCI HAR dataset root (typically
+        "data/UCI_HAR_Dataset", produced by scripts/download_data.py).
+
+    Returns
+    -------
+    tuple[HARSplit, HARSplit]
+        (train, test). `train` still contains all official training
+        subjects at this point -- use make_train_val_split() to carve a
+        validation set out of it. `test` is the official test split and
+        should never be touched for model selection.
+    """
     root = pathlib.Path(root)
     train = _load_split(root, "train")
     test = _load_split(root, "test")
@@ -109,6 +187,25 @@ def make_train_val_split(
     test-set information (rows or subjects) ever leaks into model
     selection. Splitting is done by subject id, not by row, so that all
     windows from a given person stay on one side.
+
+    Parameters
+    ----------
+    train : HARSplit
+        The full official training split, as returned by load_train_test().
+    val_fraction : float, default 0.2
+        Approximate fraction of *subjects* (not rows) to hold out for
+        validation. The actual number of subjects held out is
+        `max(1, round(n_subjects * val_fraction))`.
+    seed : int, default 42
+        Seed for the subject shuffle, so the split is reproducible.
+
+    Returns
+    -------
+    tuple[HARSplit, HARSplit]
+        (fit_split, val_split): fit_split contains the remaining training
+        subjects to actually train on; val_split contains the held-out
+        subjects. Their subject id sets are guaranteed disjoint (checked
+        with an assertion).
     """
     rng = np.random.default_rng(seed)
     subject_ids = np.unique(train.subjects)
@@ -132,7 +229,24 @@ def make_train_val_split(
 
 
 def compute_normalization_stats(train: HARSplit) -> tuple[np.ndarray, np.ndarray]:
-    """Per-channel mean/std computed on the *fit* training split only."""
+    """
+    Compute per-channel mean and standard deviation for z-score
+    normalization, using only the given split (intended to be called on
+    the *fit* training split, never on val or test, to avoid leakage).
+
+    Parameters
+    ----------
+    train : HARSplit
+        The split to compute statistics from (typically `fit_split` from
+        make_train_val_split()).
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        (mean, std), each of shape (9,), float32 -- one value per sensor
+        channel. Any channel with near-zero std (< 1e-6) has its std
+        clamped to 1.0 to avoid dividing by ~0.
+    """
     mean = train.X.reshape(-1, train.X.shape[-1]).mean(axis=0)
     std = train.X.reshape(-1, train.X.shape[-1]).std(axis=0)
     std = np.where(std < 1e-6, 1.0, std)
@@ -142,5 +256,29 @@ def compute_normalization_stats(train: HARSplit) -> tuple[np.ndarray, np.ndarray
 def apply_normalization(
     split: HARSplit, mean: np.ndarray, std: np.ndarray
 ) -> HARSplit:
+    """
+    Apply z-score normalization ((X - mean) / std) to a split's sensor
+    windows, using externally-supplied statistics (so the same stats,
+    computed once on the fit split, can be applied consistently to fit,
+    val, and test).
+
+    Parameters
+    ----------
+    split : HARSplit
+        The split to normalize. y and subjects are passed through
+        unchanged.
+    mean : np.ndarray
+        Per-channel mean, shape (9,), as returned by
+        compute_normalization_stats().
+    std : np.ndarray
+        Per-channel standard deviation, shape (9,), as returned by
+        compute_normalization_stats().
+
+    Returns
+    -------
+    HARSplit
+        A new HARSplit with X normalized (float32), y and subjects
+        unchanged from the input.
+    """
     X = (split.X - mean) / std
     return HARSplit(X=X.astype(np.float32), y=split.y, subjects=split.subjects)

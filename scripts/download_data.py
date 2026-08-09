@@ -35,6 +35,20 @@ SIGNALS = [
 
 
 def download():
+    """
+    Download the official UCI HAR zip to data/har_smartphones.zip, unless
+    it's already present.
+
+    Parameters
+    ----------
+    None
+
+    Returns
+    -------
+    None
+        Side effects: creates DATA_DIR if missing, downloads the zip via
+        urllib, and prints progress/status messages.
+    """
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if ZIP_PATH.exists():
         print(f"Zip already present at {ZIP_PATH}, skipping download.")
@@ -45,6 +59,30 @@ def download():
 
 
 def extract():
+    """
+    Extract the downloaded zip into data/UCI_HAR_Dataset/, unless it's
+    already extracted. Handles the official archive's structure, where a
+    second zip ("UCI HAR Dataset.zip") is nested inside the outer one.
+
+    Parameters
+    ----------
+    None
+
+    Returns
+    -------
+    None
+        Side effects: extracts to a temporary directory, locates the
+        actual `train/`-containing directory (handling the nested-zip
+        case), moves it to EXTRACT_DIR, and removes the temporary
+        directory. Prints a status message.
+
+    Raises
+    ------
+    RuntimeError
+        If a `train/` directory can't be located anywhere in the
+        extracted contents (i.e. the archive's structure doesn't match
+        what this function expects).
+    """
     if EXTRACT_DIR.exists() and any(EXTRACT_DIR.rglob("*_train.txt")):
         print(f"Already extracted at {EXTRACT_DIR}, skipping.")
         return
@@ -76,6 +114,24 @@ def extract():
 
 
 def verify():
+    """
+    Confirm that all 18 expected inertial-signal files (9 channels x
+    {train, test}) exist under EXTRACT_DIR.
+
+    Parameters
+    ----------
+    None
+
+    Returns
+    -------
+    None
+        Prints a confirmation message on success.
+
+    Raises
+    ------
+    RuntimeError
+        If any expected file is missing, listing every missing path.
+    """
     missing = []
     for split in ["train", "test"]:
         for sig in SIGNALS:

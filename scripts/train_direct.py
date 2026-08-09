@@ -32,6 +32,19 @@ from src.utils import set_seed, HARTorchDataset, accuracy, per_class_accuracy
 
 
 def parse_args():
+    """
+    Define and parse command-line arguments for this training script.
+
+    Parameters
+    ----------
+    None (reads from sys.argv)
+
+    Returns
+    -------
+    argparse.Namespace
+        Parsed arguments: data_root, epochs, batch_size, lr, val_fraction,
+        seed, out (checkpoint path), metrics_out (json path), device.
+    """
     p = argparse.ArgumentParser()
     p.add_argument("--data-root", type=str, default="data/UCI_HAR_Dataset")
     p.add_argument("--epochs", type=int, default=30)
@@ -46,6 +59,26 @@ def parse_args():
 
 
 def evaluate(model, loader, device):
+    """
+    Run the model over an entire dataloader in eval mode and compute
+    overall + per-class accuracy.
+
+    Parameters
+    ----------
+    model : DirectClassifier
+        The model to evaluate.
+    loader : torch.utils.data.DataLoader
+        Yields (x, y) batches, x of shape (B, 128, 9), y of shape (B,).
+    device : str | torch.device
+        Device to move each batch to before the forward pass.
+
+    Returns
+    -------
+    tuple[float, dict[int, float]]
+        (overall_accuracy, per_class_accuracy) where per_class_accuracy
+        maps class index (0-5) to that class's accuracy (float('nan') if
+        the class had zero examples in this loader).
+    """
     model.eval()
     all_logits, all_y = [], []
     with torch.no_grad():
@@ -60,6 +93,24 @@ def evaluate(model, loader, device):
 
 
 def main():
+    """
+    End-to-end training entry point: load data, build the encoder +
+    linear-head classifier, train for the requested number of epochs
+    while tracking the best validation accuracy, then evaluate the best
+    checkpoint on the test set and save both the checkpoint and a
+    metrics JSON file.
+
+    Parameters
+    ----------
+    None (reads configuration from parse_args() / command line)
+
+    Returns
+    -------
+    None
+        Side effects: writes a checkpoint to `--out` and a metrics JSON
+        file to `--metrics-out`, and prints per-epoch progress plus final
+        val/test accuracy to stdout.
+    """
     args = parse_args()
     set_seed(args.seed)
 

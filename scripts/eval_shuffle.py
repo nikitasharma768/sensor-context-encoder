@@ -42,6 +42,21 @@ MODEL_NAME = "HuggingFaceTB/SmolLM2-360M-Instruct"
 
 
 def parse_args():
+    """
+    Define and parse command-line arguments for the shuffle check.
+
+    Parameters
+    ----------
+    None (reads from sys.argv)
+
+    Returns
+    -------
+    argparse.Namespace
+        Parsed arguments: checkpoint (path to a context_model.pt produced
+        by train_context.py), data_root, batch_size, n_shuffles (number of
+        independent random permutations to average over), seed, out (json
+        output path), device.
+    """
     p = argparse.ArgumentParser()
     p.add_argument("--checkpoint", type=str, default="results/context_model.pt")
     p.add_argument("--data-root", type=str, default="data/UCI_HAR_Dataset")
@@ -54,6 +69,26 @@ def parse_args():
 
 
 def evaluate_normal(model, loader, device):
+    """
+    Run the model's ordinary forward() over an entire dataloader (no
+    shuffling) and collect all logits/labels for later accuracy
+    computation.
+
+    Parameters
+    ----------
+    model : ContextEmbeddingModel
+        The trained model, already loaded with its best checkpoint.
+    loader : torch.utils.data.DataLoader
+        Yields (x, y) batches, x of shape (B, 128, 9), y of shape (B,).
+    device : str | torch.device
+        Device to move each batch to before the forward pass.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        (all_logits, all_labels) concatenated across the whole loader,
+        shapes (N, num_classes) and (N,) respectively.
+    """
     model.eval()
     all_logits, all_y = [], []
     with torch.no_grad():
@@ -66,11 +101,32 @@ def evaluate_normal(model, loader, device):
 
 def evaluate_shuffled(model, loader, device, seed):
     """
-    Shuffle within each batch. We deliberately do NOT shuffle across the
-    whole test set globally in one go, to keep memory bounded and the
-    logic simple; within-batch shuffling still fully breaks the
-    window<->embedding correspondence for every example, since a
-    permutation with no fixed points is used whenever batch size > 1.
+    Run the model with its projected context embeddings shuffled within
+    each batch, using model.forward_with_shuffled_context(). Shuffling is
+    done per-batch (not globally across the whole test set) to keep the
+    implementation simple and memory bounded; a permutation with no fixed
+    points is used whenever batch size > 1, so every example's embedding
+    is guaranteed to be swapped with a different example's.
+
+    Parameters
+    ----------
+    model : ContextEmbeddingModel
+        The trained model, already loaded with its best checkpoint.
+    loader : torch.utils.data.DataLoader
+        Yields (x, y) batches, x of shape (B, 128, 9), y of shape (B,).
+    device : str | torch.device
+        Device to move each batch (and the generated permutation) to.
+    seed : int
+        Seed for the per-call torch.Generator controlling the random
+        permutations, so repeated calls with different seeds give
+        independent shuffles.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        (all_logits, all_labels) concatenated across the whole loader,
+        computed from the shuffled embeddings. Shapes (N, num_classes)
+        and (N,).
     """
     model.eval()
     g = torch.Generator().manual_seed(seed)
@@ -93,6 +149,26 @@ def evaluate_shuffled(model, loader, device, seed):
 
 
 def main():
+    """
+    End-to-end entry point for the sensor-dependence check: load a
+    trained context-model checkpoint, rebuild the (frozen LLM + trained
+    encoder/projector/head) model around it, evaluate normally and under
+    several independent embedding shuffles, and report/save the
+    comparison.
+
+    Parameters
+    ----------
+    None (reads configuration from parse_args() / command line)
+
+    Returns
+    -------
+    None
+        Side effects: prints a JSON summary to stdout and writes it to
+        `--out`. The summary includes normal_test_acc, the list of
+        shuffled_test_accs across --n-shuffles runs, their mean/std,
+        the accuracy_drop (normal - shuffled mean), and chance_level
+        (1 / num_classes) for reference.
+    """
     args = parse_args()
     set_seed(args.seed)
     device = args.device
@@ -105,7 +181,9 @@ def main():
     test_loader = DataLoader(HARTorchDataset(test), batch_size=args.batch_size)
 
     tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-    llm = AutoModelForCausalLM.from_pretrained(MODEL_NAME).to(device)
+    # Match train_context.py: force float32 to avoid a dtype mismatch
+    # between our spliced float32 embeddings and a bfloat16-loaded model.
+    llm = AutoModelForCausalLM.from_pretrained(MODEL_NAME, torch_dtype=torch.float32).to(device)
     llm.eval()
     for p in llm.parameters():
         p.requires_grad_(False)
