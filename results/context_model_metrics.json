@@ -1,0 +1,14 @@
+{
+  "trainable_params": 1190246,
+  "frozen_llm_params": 361821120,
+  "best_val_acc": 0.9722937941551208,
+  "test_acc": 0.9212758541107178,
+  "test_per_class_acc": {
+    "walking": 0.9919354915618896,
+    "walking_upstairs": 0.9596602916717529,
+    "walking_downstairs": 1.0,
+    "sitting": 0.7922607064247131,
+    "standing": 0.798872172832489,
+    "laying": 1.0
+  }
+}
