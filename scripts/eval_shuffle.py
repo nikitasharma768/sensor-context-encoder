@@ -173,7 +173,7 @@ def main():
     set_seed(args.seed)
     device = args.device
 
-    ckpt = torch.load(args.checkpoint, map_location="cpu")
+    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
     mean, std = ckpt["mean"], ckpt["std"]
 
     _, test = load_train_test(args.data_root)
