@@ -240,3 +240,44 @@ class ContextEmbeddingModel(nn.Module):
         final_state = last_hidden[:, -1, :]
         final_state = final_state.to(dtype=self.head.weight.dtype)
         return self.head(final_state)
+
+    def forward_from_context_embed(self, context_embed: torch.Tensor) -> torch.Tensor:
+        """
+        Like forward(), but takes an already-computed batch of projected
+        context embeddings directly, skipping the encoder and projector.
+        Used by the sensor-dependence check to splice in embeddings that
+        were computed from a *different* example than the one currently
+        being scored, without needing to re-run the encoder on raw
+        sensor windows for every shuffle trial.
+
+        Parameters
+        ----------
+        context_embed : torch.Tensor
+            Already-projected context embeddings, shape (B, D), where D
+            is the LLM's hidden size (llm.config.hidden_size). Typically
+            produced by `self.projector(self.encoder(x))` ahead of time,
+            possibly reordered/shuffled across examples afterward.
+
+        Returns
+        -------
+        torch.Tensor
+            Class logits, shape (B, num_classes).
+        """
+        B = context_embed.shape[0]
+        context_embed = context_embed.unsqueeze(1)  # (B, 1, D)
+        prefix = self.prefix_embeds.expand(B, -1, -1)
+        suffix = self.suffix_embeds.expand(B, -1, -1)
+        inputs_embeds = torch.cat([prefix, context_embed, suffix], dim=1)
+        inputs_embeds = inputs_embeds.to(dtype=self.llm.get_input_embeddings().weight.dtype)
+        attention_mask = torch.ones(
+            inputs_embeds.shape[:2], dtype=torch.long, device=inputs_embeds.device
+        )
+        outputs = self.llm(
+            inputs_embeds=inputs_embeds,
+            attention_mask=attention_mask,
+            output_hidden_states=True,
+        )
+        last_hidden = outputs.hidden_states[-1]
+        final_state = last_hidden[:, -1, :]
+        final_state = final_state.to(dtype=self.head.weight.dtype)
+        return self.head(final_state)
